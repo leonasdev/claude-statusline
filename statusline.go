@@ -694,10 +694,38 @@ func readPPID(pid int) int {
 	return 0
 }
 
+// parsePSPidTTY parses `ps -o ppid=,tty=` output ("  501 ttys004\n") into
+// the parent pid and tty device path. A process without a controlling
+// terminal prints "??" (some ps builds: "?" or "-") in the TT column —
+// that maps to an empty path.
+func parsePSPidTTY(out string) (ppid int, ttyPath string) {
+	fields := strings.Fields(out)
+	if len(fields) != 2 {
+		return 0, ""
+	}
+	fmt.Sscanf(fields[0], "%d", &ppid)
+	switch fields[1] {
+	case "??", "?", "-":
+		return ppid, ""
+	}
+	return ppid, "/dev/" + fields[1]
+}
+
+// psPidTTY is the no-procfs (macOS) equivalent of readPPID+widthFromProcFD:
+// one ps(1) call yields both the parent pid and the controlling terminal.
+func psPidTTY(pid int) (ppid int, ttyPath string) {
+	out, err := exec.Command("ps", "-o", "ppid=,tty=", "-p", fmt.Sprintf("%d", pid)).Output()
+	if err != nil {
+		return 0, ""
+	}
+	return parsePSPidTTY(string(out))
+}
+
 // termWidth returns the terminal column count. CC ≥2.1.139 often spawns the
 // statusline subprocess via setsid (no controlling TTY), so /dev/tty fails.
-// Fallback: walk parent process tree until we find one whose stdin/out/err
-// is a /dev/pts/* TTY (typically CC itself), then ioctl that.
+// Fallback: walk parent process tree until we find one holding a TTY
+// (typically CC itself), then ioctl that. On Linux the walk reads /proc;
+// where there is no procfs (macOS) it shells out to ps(1) per ancestor.
 func termWidth() int {
 	if w := widthFromPath("/dev/tty"); w > 0 {
 		return w
@@ -707,7 +735,17 @@ func termWidth() int {
 		if w := widthFromProcFD(pid); w > 0 {
 			return w
 		}
-		pid = readPPID(pid)
+		if next := readPPID(pid); next > 0 {
+			pid = next
+			continue
+		}
+		ppid, ttyPath := psPidTTY(pid)
+		if ttyPath != "" {
+			if w := widthFromPath(ttyPath); w > 0 {
+				return w
+			}
+		}
+		pid = ppid
 	}
 	return 0
 }

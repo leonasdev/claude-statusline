@@ -603,6 +603,31 @@ func TestAlignRight(t *testing.T) {
 	}
 }
 
+func TestParsePSPidTTY(t *testing.T) {
+	tests := []struct {
+		name    string
+		in      string
+		wantPid int
+		wantTTY string
+	}{
+		{"macos with tty", "  501 ttys004\n", 501, "/dev/ttys004"},
+		{"macos detached", "    1 ??\n", 1, ""},
+		{"linux pts", " 1234 pts/1\n", 1234, "/dev/pts/1"},
+		{"question mark", " 42 ?\n", 42, ""},
+		{"dash", " 42 -\n", 42, ""},
+		{"empty", "", 0, ""},
+		{"garbage", "no such process\n", 0, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pid, tty := parsePSPidTTY(tt.in)
+			if pid != tt.wantPid || tty != tt.wantTTY {
+				t.Errorf("parsePSPidTTY(%q) = (%d, %q), want (%d, %q)", tt.in, pid, tty, tt.wantPid, tt.wantTTY)
+			}
+		})
+	}
+}
+
 func TestAlignRightStripsAnsiForWidth(t *testing.T) {
 	// Visible width of "abc" wrapped in dim is 3, not 8+.
 	left := colorize("abc", colorLightBlack)
