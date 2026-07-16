@@ -33,7 +33,7 @@ Build failures are captured in `build.log` next to the script and do NOT overwri
 
 ## Architecture
 
-Single Go file (`statusline.go`) partitioned by `// ==== SECTION: NAME ====` comments. One segment per renderer function. Output is `{path} │ {git?} │ {model} │ {effort} │ {ctx} │ {session} │ {reset}`, joined by a dimmed ` │ ` separator; empty segments drop out cleanly.
+Single Go file (`statusline.go`) partitioned by `// ==== SECTION: NAME ====` comments. One segment per renderer function. Output is `{path} │ {git?} │ {model} │ {effort} │ {ctx} │ {session} │ {reset}` joined by a dimmed ` │ ` separator, plus a right-aligned `{account?} │ {version}` block (`alignRight` pads to terminal width minus `ccFrameMargin`); empty segments drop out cleanly. The account badge (`WORK`, bold cyan) appears only for sessions launched via the `claude-work` wrapper (company account). Detection reads `CLAUDE_CODE_OAUTH_TOKEN` from `/proc/<claude-pid>/environ` of the owning claude process (found via the same parent-tree walk as `ccStartUnix`) — CC scrubs that variable from child environments including the statusline's, so checking our own env is only a fallback for direct/manual runs. The personal /login account shows nothing.
 
 ### Data flow per tick
 1. Parse CC's stdin JSON (`Input` struct mirrors the schema).

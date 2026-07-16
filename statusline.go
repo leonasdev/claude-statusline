@@ -64,6 +64,7 @@ const (
 	colorLightRed    = "\x1b[91m"
 	colorLightBlack  = "\x1b[90m"
 	colorClaudeBold  = "\x1b[1;38;2;217;119;87m"
+	colorCyanBold    = "\x1b[1;96m"
 	// Bright white. Used for the path segment. Neither `\x1b[0m` nor
 	// `\x1b[22;39m` (default fg) works inside CC's TUI — both collapse to
 	// the ambient frame-gray of the statusline container. Only an EXPLICIT
@@ -325,10 +326,9 @@ func resolveEffortLevel(level, transcriptPath string) string {
 	return "ultracode"
 }
 
-// ccStartUnix returns the start time (unix seconds) of the claude process
-// owning this statusline, found by walking the parent tree. Returns 0 if it
-// can't be determined.
-func ccStartUnix() int64 {
+// ccPID returns the pid of the claude process owning this statusline, found
+// by walking the parent tree. Returns 0 if it can't be determined.
+func ccPID() int {
 	pid := os.Getppid()
 	for i := 0; i < 6 && pid > 1; i++ {
 		comm, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
@@ -337,9 +337,18 @@ func ccStartUnix() int64 {
 		}
 		exe, _ := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
 		if strings.TrimSpace(string(comm)) == "claude" || strings.Contains(exe, "/claude/") {
-			return processStartUnix(pid)
+			return pid
 		}
 		pid = readPPID(pid)
+	}
+	return 0
+}
+
+// ccStartUnix returns the start time (unix seconds) of the claude process
+// owning this statusline, or 0 if it can't be determined.
+func ccStartUnix() int64 {
+	if pid := ccPID(); pid > 0 {
+		return processStartUnix(pid)
 	}
 	return 0
 }
@@ -599,6 +608,53 @@ func renderVersionSegment(version string) string {
 	return colorize("v"+version, colorLightBlack)
 }
 
+// renderAccountSegment shows a badge when the session authenticates via
+// CLAUDE_CODE_OAUTH_TOKEN (the claude-work company-account wrapper). The
+// normal /login (personal) account shows nothing — absence means personal.
+// tokenSet mirrors detection (see ccHasWorkToken) so the renderer stays pure.
+func renderAccountSegment(tokenSet bool) string {
+	if !tokenSet {
+		return ""
+	}
+	return colorize("WORK", colorCyanBold)
+}
+
+// workTokenEnvPrefix is the auth override env var the claude-work wrapper
+// injects, as it appears in a NUL-separated /proc environ block.
+const workTokenEnvPrefix = "CLAUDE_CODE_OAUTH_TOKEN="
+
+// envHasWorkToken reports whether a NUL-separated environ block sets the work
+// token to a non-empty value.
+func envHasWorkToken(environ []byte) bool {
+	for _, kv := range bytes.Split(environ, []byte{0}) {
+		if bytes.HasPrefix(kv, []byte(workTokenEnvPrefix)) && len(kv) > len(workTokenEnvPrefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// ccHasWorkToken reports whether the owning claude process was launched with
+// CLAUDE_CODE_OAUTH_TOKEN. CC scrubs the variable from child environments
+// (including this statusline's), so our own env stays empty even in a work
+// session — the truth lives in /proc/<claude-pid>/environ, the immutable
+// exec-time snapshot, readable because we run as the same user. Own env is
+// still checked first as a fallback for direct/manual runs.
+func ccHasWorkToken() bool {
+	if os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") != "" {
+		return true
+	}
+	pid := ccPID()
+	if pid <= 0 {
+		return false
+	}
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
+	if err != nil {
+		return false
+	}
+	return envHasWorkToken(data)
+}
+
 func joinSegments(parts []string) string {
 	sep := colorize(" │ ", colorLightBlack)
 	out := make([]string, 0, len(parts))
@@ -790,6 +846,7 @@ func main() {
 	sessSeg := renderSessionSegment(in.RateLimits.FiveHour.UsedPercentage, in.RateLimits.FiveHour.ResetsAt)
 	resetSeg := renderResetSegment(in.RateLimits.FiveHour.ResetsAt, time.Now().Unix())
 	versionSeg := renderVersionSegment(in.Version)
+	accountSeg := renderAccountSegment(ccHasWorkToken())
 
 	// Path + git share a "where am I" unit — glue with a space, no separator.
 	pathGitSeg := pathSeg
@@ -798,7 +855,8 @@ func main() {
 	}
 
 	left := joinSegments([]string{pathGitSeg, modelSeg, effortSeg, ctxSeg, sessSeg, resetSeg})
+	right := joinSegments([]string{accountSeg, versionSeg})
 	width := termWidth() - ccFrameMargin
-	out := alignRight(left, versionSeg, width)
+	out := alignRight(left, right, width)
 	fmt.Print(out)
 }

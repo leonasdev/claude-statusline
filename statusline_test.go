@@ -651,6 +651,38 @@ func TestRenderVersionSegment(t *testing.T) {
 	}
 }
 
+func TestRenderAccountSegment(t *testing.T) {
+	if got := renderAccountSegment(false); got != "" {
+		t.Errorf("personal (no token) should hide segment, got %q", got)
+	}
+	got := renderAccountSegment(true)
+	want := colorize("WORK", colorCyanBold)
+	if got != want {
+		t.Errorf("renderAccountSegment = %q, want %q", got, want)
+	}
+}
+
+func TestEnvHasWorkToken(t *testing.T) {
+	cases := []struct {
+		name    string
+		environ string
+		want    bool
+	}{
+		{"present", "HOME=/home/x\x00CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-abc\x00TERM=xterm", true},
+		{"absent", "HOME=/home/x\x00TERM=xterm", false},
+		{"empty value", "CLAUDE_CODE_OAUTH_TOKEN=\x00TERM=xterm", false},
+		{"prefix of another var", "CLAUDE_CODE_OAUTH_TOKEN_BACKUP=zzz\x00TERM=xterm", false},
+		{"empty environ", "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := envHasWorkToken([]byte(c.environ)); got != c.want {
+				t.Errorf("envHasWorkToken(%q) = %v, want %v", c.environ, got, c.want)
+			}
+		})
+	}
+}
+
 func TestRenderSessionSegmentPlaceholderStaysDim(t *testing.T) {
 	// resetsAt == 0 means data not populated yet; stay dim regardless of pct.
 	got := renderSessionSegment(99, 0)
