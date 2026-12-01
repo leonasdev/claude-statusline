@@ -8,10 +8,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
-	"syscall"
 	"time"
-	"unsafe"
 )
 
 // ==== SECTION: INPUT TYPES ====
@@ -98,6 +97,35 @@ func substituteHome(path, home string) string {
 	return path
 }
 
+// displayPath is the path segment's text: home → "~", then fitPath. On
+// Windows CC reports native paths (C:\Users\me\proj), so separators are
+// normalized to "/" to share the abbreviation logic, the home prefix is
+// matched case-insensitively (NTFS paths are), and the result goes back to
+// "\". windows is a parameter rather than runtime.GOOS so tests cover both.
+func displayPath(cwd, home string, windows bool) string {
+	if !windows {
+		return fitPath(substituteHome(cwd, home))
+	}
+	p := strings.ReplaceAll(cwd, `\`, "/")
+	h := strings.TrimSuffix(strings.ReplaceAll(home, `\`, "/"), "/")
+	if h != "" && len(p) >= len(h) && strings.EqualFold(p[:len(h)], h) &&
+		(len(p) == len(h) || p[len(h)] == '/') {
+		p = "~" + p[len(h):]
+	}
+	return strings.ReplaceAll(fitPath(p), "/", `\`)
+}
+
+// isPathAnchor reports whether parts[i] of a "/"-split path is a root that
+// must never be abbreviated: "" (absolute), "~" (home), or a leading Windows
+// drive like "C:".
+func isPathAnchor(i int, p string) bool {
+	if p == "" || p == "~" {
+		return true
+	}
+	return i == 0 && len(p) == 2 && p[1] == ':' &&
+		(p[0] >= 'A' && p[0] <= 'Z' || p[0] >= 'a' && p[0] <= 'z')
+}
+
 func abbreviatePath(path string, level int) string {
 	if path == "" {
 		return "?"
@@ -144,7 +172,7 @@ func abbreviatePath(path string, level int) string {
 			copy(out, parents)
 			abbrevIndex := -1
 			for i, p := range parents {
-				if p == "" || p == "~" {
+				if isPathAnchor(i, p) {
 					continue
 				}
 				abbrevIndex = i
@@ -160,7 +188,7 @@ func abbreviatePath(path string, level int) string {
 		// fish-style: every parent (except anchor) → first char
 		out := make([]string, len(parents))
 		for i, p := range parents {
-			if p == "" || p == "~" {
+			if isPathAnchor(i, p) {
 				out[i] = p
 			} else {
 				out[i] = abbrevSegment(p)
@@ -326,52 +354,6 @@ func resolveEffortLevel(level, transcriptPath string) string {
 	return "ultracode"
 }
 
-// ccPID returns the pid of the claude process owning this statusline, found
-// by walking the parent tree. Returns 0 if it can't be determined.
-func ccPID() int {
-	pid := os.Getppid()
-	for i := 0; i < 6 && pid > 1; i++ {
-		comm, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
-		if err != nil {
-			return 0
-		}
-		exe, _ := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
-		if strings.TrimSpace(string(comm)) == "claude" || strings.Contains(exe, "/claude/") {
-			return pid
-		}
-		pid = readPPID(pid)
-	}
-	return 0
-}
-
-// ccStartUnix returns the start time (unix seconds) of the claude process
-// owning this statusline, or 0 if it can't be determined.
-func ccStartUnix() int64 {
-	if pid := ccPID(); pid > 0 {
-		return processStartUnix(pid)
-	}
-	return 0
-}
-
-// processStartUnix converts /proc/<pid>/stat starttime (clock ticks since
-// boot, USER_HZ=100) plus /proc/stat btime into wall-clock unix seconds.
-func processStartUnix(pid int) int64 {
-	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-	if err != nil {
-		return 0
-	}
-	ticks := parseStarttimeTicks(string(stat))
-	sys, err := os.ReadFile("/proc/stat")
-	if err != nil {
-		return 0
-	}
-	btime := parseBtime(string(sys))
-	if ticks <= 0 || btime <= 0 {
-		return 0
-	}
-	return btime + ticks/100
-}
-
 // parseStarttimeTicks extracts field 22 (starttime) from /proc/<pid>/stat.
 // The comm field (2) can contain spaces and parentheses, so fields are
 // counted after the last ')'.
@@ -529,13 +511,12 @@ func runGitInfo(cwd string) (branch string, untracked, modified, deleted int, st
 // ==== SECTION: SEGMENT RENDERERS ====
 
 func renderPathSegment(cwd string) string {
-	home := os.Getenv("HOME")
-	displayed := substituteHome(cwd, home)
+	home, _ := os.UserHomeDir()
 	// CC's TUI renders the statusline inside a gray-styled container and
 	// treats `\x1b[0m` / `\x1b[39m` (default fg) as "inherit container" —
 	// so we have to pick an explicit color. Bright white tracks most
 	// terminal default fg themes closely.
-	return colorize(fitPath(displayed), colorDefaultFg)
+	return colorize(displayPath(cwd, home, runtime.GOOS == "windows"), colorDefaultFg)
 }
 
 func renderGitSegment(branch string, untracked, modified, deleted int, statusOK bool) string {
@@ -639,20 +620,13 @@ func envHasWorkToken(environ []byte) bool {
 // (including this statusline's), so our own env stays empty even in a work
 // session — the truth lives in /proc/<claude-pid>/environ, the immutable
 // exec-time snapshot, readable because we run as the same user. Own env is
-// still checked first as a fallback for direct/manual runs.
+// still checked first as a fallback for direct/manual runs. Only Linux has a
+// readable environ (ccEnviron); elsewhere detection is own-env only.
 func ccHasWorkToken() bool {
 	if os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") != "" {
 		return true
 	}
-	pid := ccPID()
-	if pid <= 0 {
-		return false
-	}
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
-	if err != nil {
-		return false
-	}
-	return envHasWorkToken(data)
+	return envHasWorkToken(ccEnviron())
 }
 
 func joinSegments(parts []string) string {
@@ -695,61 +669,6 @@ func visibleWidth(s string) int {
 // right) — bump it if the trailing segment still gets clipped.
 const ccFrameMargin = 4
 
-// widthFromPath ioctls TIOCGWINSZ on the given path and returns col, or 0.
-func widthFromPath(p string) int {
-	f, err := os.Open(p)
-	if err != nil {
-		return 0
-	}
-	defer f.Close()
-	var ws struct {
-		Row, Col, Xpixel, Ypixel uint16
-	}
-	_, _, errno := syscall.Syscall(
-		syscall.SYS_IOCTL,
-		f.Fd(),
-		syscall.TIOCGWINSZ,
-		uintptr(unsafe.Pointer(&ws)),
-	)
-	if errno != 0 {
-		return 0
-	}
-	return int(ws.Col)
-}
-
-// widthFromProcFD walks fd 0/1/2 of pid looking for a TTY symlink target,
-// then queries its size.
-func widthFromProcFD(pid int) int {
-	for _, fd := range []string{"0", "1", "2"} {
-		target, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/%s", pid, fd))
-		if err != nil {
-			continue
-		}
-		if strings.HasPrefix(target, "/dev/pts/") || target == "/dev/tty" {
-			if w := widthFromPath(target); w > 0 {
-				return w
-			}
-		}
-	}
-	return 0
-}
-
-// readPPID parses /proc/<pid>/status for the PPid: field.
-func readPPID(pid int) int {
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
-	if err != nil {
-		return 0
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		if strings.HasPrefix(line, "PPid:") {
-			var ppid int
-			fmt.Sscanf(line, "PPid: %d", &ppid)
-			return ppid
-		}
-	}
-	return 0
-}
-
 // parsePSPidTTY parses `ps -o ppid=,tty=` output ("  501 ttys004\n") into
 // the parent pid and tty device path. A process without a controlling
 // terminal prints "??" (some ps builds: "?" or "-") in the TT column —
@@ -765,45 +684,6 @@ func parsePSPidTTY(out string) (ppid int, ttyPath string) {
 		return ppid, ""
 	}
 	return ppid, "/dev/" + fields[1]
-}
-
-// psPidTTY is the no-procfs (macOS) equivalent of readPPID+widthFromProcFD:
-// one ps(1) call yields both the parent pid and the controlling terminal.
-func psPidTTY(pid int) (ppid int, ttyPath string) {
-	out, err := exec.Command("ps", "-o", "ppid=,tty=", "-p", fmt.Sprintf("%d", pid)).Output()
-	if err != nil {
-		return 0, ""
-	}
-	return parsePSPidTTY(string(out))
-}
-
-// termWidth returns the terminal column count. CC ≥2.1.139 often spawns the
-// statusline subprocess via setsid (no controlling TTY), so /dev/tty fails.
-// Fallback: walk parent process tree until we find one holding a TTY
-// (typically CC itself), then ioctl that. On Linux the walk reads /proc;
-// where there is no procfs (macOS) it shells out to ps(1) per ancestor.
-func termWidth() int {
-	if w := widthFromPath("/dev/tty"); w > 0 {
-		return w
-	}
-	pid := os.Getppid()
-	for i := 0; i < 6 && pid > 1; i++ {
-		if w := widthFromProcFD(pid); w > 0 {
-			return w
-		}
-		if next := readPPID(pid); next > 0 {
-			pid = next
-			continue
-		}
-		ppid, ttyPath := psPidTTY(pid)
-		if ttyPath != "" {
-			if w := widthFromPath(ttyPath); w > 0 {
-				return w
-			}
-		}
-		pid = ppid
-	}
-	return 0
 }
 
 // alignRight glues right flush to column totalWidth, padding with spaces.

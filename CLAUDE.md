@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A self-maintained custom statusline for Claude Code, written in Go. Replaces the third-party `ccstatusline`. Invoked once per CC tick (~1s) via `statusline.sh`, which auto-rebuilds the binary when `statusline.go` is newer than `statusline`.
+A self-maintained custom statusline for Claude Code, written in Go. Replaces the third-party `ccstatusline`. Invoked once per CC tick (~1s) via `statusline.sh`, which auto-rebuilds the binary when any `*.go` file or `go.mod` is newer than `statusline` (`statusline.exe` under Git Bash on Windows).
 
 Wired into CC via `~/.claude/settings.json`:
 ```json
@@ -33,7 +33,14 @@ Build failures are captured in `build.log` next to the script and do NOT overwri
 
 ## Architecture
 
-Single Go file (`statusline.go`) partitioned by `// ==== SECTION: NAME ====` comments. One segment per renderer function. Output is `{path} │ {git?} │ {model} │ {effort} │ {ctx} │ {session} │ {reset}` joined by a dimmed ` │ ` separator, plus a right-aligned `{account?} │ {version}` block (`alignRight` pads to terminal width minus `ccFrameMargin`); empty segments drop out cleanly. The account badge (`WORK`, bold cyan) appears only for sessions launched via the `claude-work` wrapper (company account). Detection reads `CLAUDE_CODE_OAUTH_TOKEN` from `/proc/<claude-pid>/environ` of the owning claude process (found via the same parent-tree walk as `ccStartUnix`) — CC scrubs that variable from child environments including the statusline's, so checking our own env is only a fallback for direct/manual runs. The personal /login account shows nothing.
+All rendering logic lives in `statusline.go`, partitioned by `// ==== SECTION: NAME ====` comments. One segment per renderer function. Output is `{path} │ {git?} │ {model} │ {effort} │ {ctx} │ {session} │ {reset}` joined by a dimmed ` │ ` separator, plus a right-aligned `{account?} │ {version}` block (`alignRight` pads to terminal width minus `ccFrameMargin`); empty segments drop out cleanly. The account badge (`WORK`, bold cyan) appears only for sessions launched via the `claude-work` wrapper (company account). Detection reads `CLAUDE_CODE_OAUTH_TOKEN` from `/proc/<claude-pid>/environ` of the owning claude process (found via the same parent-tree walk as `ccStartUnix`) — CC scrubs that variable from child environments including the statusline's, so checking our own env is only a fallback for direct/manual runs. The personal /login account shows nothing.
+
+### Platform split
+OS-specific code sits behind three hooks with one implementation per build tag: `termWidth() int`, `ccStartUnix() int64`, `ccEnviron() []byte`.
+- `platform_unix.go` (`!windows`): Linux reads procfs (`/proc/<pid>/{fd,status,stat,environ,comm,exe}`) and ioctls `TIOCGWINSZ`; macOS has no procfs, so the width walk shells out to `ps(1)` and `ccStartUnix`/`ccEnviron` degrade to 0/nil.
+- `platform_windows.go`: stdlib `syscall` + kernel32 via `NewLazyDLL` (no `x/sys` dependency). Width comes from `GetConsoleScreenBufferInfo` on `CONOUT$`; if CC spawned us without a console, it `AttachConsole`s each ancestor in turn (Toolhelp snapshot gives the parent chain) and `FreeConsole`s after. `ccPID` matches `claude.exe` (npm installs run as `node.exe` and aren't recognized). `ccStartUnix` uses `GetProcessTimes`. `ccEnviron` returns nil — reading another process's env needs undocumented PEB walking — so the WORK badge is own-env only, as on macOS.
+- Pure parsers (`parseStarttimeTicks`, `parseBtime`, `parsePSPidTTY`, `envHasWorkToken`) stay in `statusline.go` so the tests compile and run on every OS. Check all three with `for os in linux darwin windows; do GOOS=$os go vet ./...; done`.
+- The Windows code is compile-checked only from Linux; it has not been exercised on a real Windows CC session.
 
 ### Data flow per tick
 1. Parse CC's stdin JSON (`Input` struct mirrors the schema).
@@ -49,6 +56,8 @@ CC's stdin (since 2.1.119) directly emits `effort.level` (already resolved — `
 - Haiku models hide the effort segment entirely (`modelHasNoEffort`).
 
 ### Path abbreviation (`fitPath`)
+`displayPath` runs first: home → `~`, then `fitPath`. On Windows it normalizes `\` to `/` so the same abbreviation logic applies, matches the home prefix (`os.UserHomeDir`, i.e. `USERPROFILE`) case-insensitively, and converts back to `\` for display. A leading drive (`C:`) is an anchor like `""`/`~` and is never abbreviated (`isPathAnchor`).
+
 5 levels, pick the first whose rendered length ≤ `pathThreshold` (40 runes, NOT terminal-width-derived — a deliberately fixed budget picked for readability):
 - L0: full
 - L1: first non-anchor parent → 1 char (`~/p/test-projects/project-1`)

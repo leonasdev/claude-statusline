@@ -121,6 +121,52 @@ func TestSubstituteHome(t *testing.T) {
 	}
 }
 
+func TestDisplayPath(t *testing.T) {
+	tests := []struct {
+		name, cwd, home string
+		windows         bool
+		want            string
+	}{
+		{"unix home", "/home/u/projects/x", "/home/u", false, "~/projects/x"},
+		{"unix backslash untouched", `/tmp/a\b`, "/home/u", false, `/tmp/a\b`},
+		{"win home", `C:\Users\me\proj`, `C:\Users\me`, true, `~\proj`},
+		{"win home exact", `C:\Users\me`, `C:\Users\me`, true, `~`},
+		{"win home case-insensitive", `c:\users\ME\proj`, `C:\Users\me`, true, `~\proj`},
+		{"win home trailing sep", `C:\Users\me\proj`, `C:\Users\me\`, true, `~\proj`},
+		{"win sibling not home", `C:\Users\me2\proj`, `C:\Users\me`, true, `C:\Users\me2\proj`},
+		{"win forward slashes", `C:/Users/me/proj`, `C:\Users\me`, true, `~\proj`},
+		{"win no home", `D:\work\x`, "", true, `D:\work\x`},
+		{"win long keeps drive", `D:\some-long-directory\another-long-directory\leaf`, `C:\Users\me`, true, `D:\s\another-long-directory\leaf`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := displayPath(tt.cwd, tt.home, tt.windows); got != tt.want {
+				t.Errorf("displayPath(%q, %q, %v) = %q, want %q", tt.cwd, tt.home, tt.windows, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestAbbreviatePathDriveAnchor(t *testing.T) {
+	tests := []struct {
+		path  string
+		level int
+		want  string
+	}{
+		{"C:/Users/me/proj", 1, "C:/U/me/proj"},
+		{"C:/Users/me/proj", 2, "C:/U/m/proj"},
+		{"C:/proj", 2, "C:/proj"},
+		{"x/C:/proj", 2, "x/C/proj"}, // drive only anchors at index 0
+	}
+	for _, tt := range tests {
+		t.Run(tt.path, func(t *testing.T) {
+			if got := abbreviatePath(tt.path, tt.level); got != tt.want {
+				t.Errorf("abbreviatePath(%q, %d) = %q, want %q", tt.path, tt.level, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestRenderBar(t *testing.T) {
 	tests := []struct {
 		pct  float64
