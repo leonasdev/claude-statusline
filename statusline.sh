@@ -1,5 +1,13 @@
 #!/bin/bash
-DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Script dir via parameter expansion only (no dirname / subshell fork per
+# tick). Made absolute because the build below cd's before using $DIR paths.
+# C:/... counts as absolute for Git Bash on Windows.
+DIR="${BASH_SOURCE[0]%/*}"
+[ "$DIR" = "${BASH_SOURCE[0]}" ] && DIR=.
+case "$DIR" in
+    /* | [A-Za-z]:*) ;;
+    *) DIR="$PWD/$DIR" ;;
+esac
 BIN="$DIR/statusline"
 # Git Bash / MSYS / Cygwin on Windows: the binary needs the .exe suffix for
 # CreateProcess to launch it. $OSTYPE is a bash builtin ("msys" under Git
