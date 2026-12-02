@@ -4,13 +4,11 @@ package main
 
 import (
 	"os"
-	"strings"
 	"syscall"
 	"unsafe"
 )
 
-// Windows implementations of the platform hooks: termWidth, ccStartUnix,
-// ccEnviron. Stdlib syscall + kernel32 only, to stay dependency-free.
+// Windows implementations of the platform hooks: termWidth, ccEnviron. Stdlib syscall + kernel32 only, to stay dependency-free.
 
 var (
 	kernel32                       = syscall.NewLazyDLL("kernel32.dll")
@@ -19,10 +17,6 @@ var (
 	procFreeConsole                = kernel32.NewProc("FreeConsole")
 	procGetConsoleWindow           = kernel32.NewProc("GetConsoleWindow")
 )
-
-// processQueryLimitedInformation is PROCESS_QUERY_LIMITED_INFORMATION, enough
-// for GetProcessTimes; not exported by syscall.
-const processQueryLimitedInformation = 0x1000
 
 type winCoord struct{ X, Y int16 }
 
@@ -55,10 +49,9 @@ func consoleWidth() int {
 
 type winProc struct {
 	ppid uint32
-	exe  string
 }
 
-// processTable snapshots every running process as pid → {ppid, exe name}.
+// processTable snapshots every running process as pid → {ppid}.
 func processTable() map[uint32]winProc {
 	snap, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
@@ -69,7 +62,7 @@ func processTable() map[uint32]winProc {
 	var e syscall.ProcessEntry32
 	e.Size = uint32(unsafe.Sizeof(e))
 	for err = syscall.Process32First(snap, &e); err == nil; err = syscall.Process32Next(snap, &e) {
-		table[e.ProcessID] = winProc{ppid: e.ParentProcessID, exe: syscall.UTF16ToString(e.ExeFile[:])}
+		table[e.ProcessID] = winProc{ppid: e.ParentProcessID}
 	}
 	return table
 }
@@ -128,37 +121,6 @@ func termWidth() int {
 		}
 	}
 	return 0
-}
-
-// ccPID returns the pid of the claude.exe owning this statusline, or 0.
-// npm installs run under node.exe and are not recognized.
-func ccPID() int {
-	table := processTable()
-	for _, pid := range ancestors(table, 6) {
-		if strings.EqualFold(table[pid].exe, "claude.exe") {
-			return int(pid)
-		}
-	}
-	return 0
-}
-
-// ccStartUnix returns the creation time (unix seconds) of the owning
-// claude.exe, or 0 if it can't be determined.
-func ccStartUnix() int64 {
-	pid := ccPID()
-	if pid <= 0 {
-		return 0
-	}
-	h, err := syscall.OpenProcess(processQueryLimitedInformation, false, uint32(pid))
-	if err != nil {
-		return 0
-	}
-	defer syscall.CloseHandle(h)
-	var created, exited, kernel, user syscall.Filetime
-	if err := syscall.GetProcessTimes(h, &created, &exited, &kernel, &user); err != nil {
-		return 0
-	}
-	return created.Nanoseconds() / 1e9
 }
 
 // ccEnviron returns nil: another process's environment on Windows is only

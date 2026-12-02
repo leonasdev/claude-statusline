@@ -12,9 +12,8 @@ import (
 )
 
 // Unix (Linux + macOS) implementations of the platform hooks: termWidth,
-// ccStartUnix, ccEnviron. Linux reads procfs; macOS has no procfs, so the
-// terminal-width walk falls back to ps(1) and the procfs-only hooks degrade
-// to "unknown" (0 / nil).
+// ccEnviron. Linux reads procfs; macOS has no procfs, so the terminal-width
+// fallback walk shells out to ps(1) and ccEnviron degrades to nil.
 
 // ccPID returns the pid of the claude process owning this statusline, found
 // by walking the parent tree. Returns 0 if it can't be determined.
@@ -32,34 +31,6 @@ func ccPID() int {
 		pid = readPPID(pid)
 	}
 	return 0
-}
-
-// ccStartUnix returns the start time (unix seconds) of the claude process
-// owning this statusline, or 0 if it can't be determined.
-func ccStartUnix() int64 {
-	if pid := ccPID(); pid > 0 {
-		return processStartUnix(pid)
-	}
-	return 0
-}
-
-// processStartUnix converts /proc/<pid>/stat starttime (clock ticks since
-// boot, USER_HZ=100) plus /proc/stat btime into wall-clock unix seconds.
-func processStartUnix(pid int) int64 {
-	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-	if err != nil {
-		return 0
-	}
-	ticks := parseStarttimeTicks(string(stat))
-	sys, err := os.ReadFile("/proc/stat")
-	if err != nil {
-		return 0
-	}
-	btime := parseBtime(string(sys))
-	if ticks <= 0 || btime <= 0 {
-		return 0
-	}
-	return btime + ticks/100
 }
 
 // widthFromPath ioctls TIOCGWINSZ on the given path and returns col, or 0.

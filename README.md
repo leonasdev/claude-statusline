@@ -64,7 +64,7 @@ Claude Code on Windows runs statusline commands through Git Bash, so `statusline
 "command": "C:/path/to/claude-statusline/statusline.sh"
 ```
 
-Or use the `go install` binary (`claude-statusline.exe` in `%USERPROFILE%\go\bin`). Known limitations: the `WORK` account badge only detects an override token present in the statusline's own environment, and the ultracode resume check only recognizes the native `claude.exe` install (not npm's `node.exe`).
+Or use the `go install` binary (`claude-statusline.exe` in `%USERPROFILE%\go\bin`). Known limitation: the `WORK` account badge only detects an override token present in the statusline's own environment.
 
 ## Customizing
 
