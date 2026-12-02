@@ -2,9 +2,10 @@
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN="$DIR/statusline"
 # Git Bash / MSYS / Cygwin on Windows: the binary needs the .exe suffix for
-# CreateProcess to launch it.
-case "$(uname -s)" in
-    MINGW* | MSYS* | CYGWIN*) BIN="$BIN.exe" ;;
+# CreateProcess to launch it. $OSTYPE is a bash builtin ("msys" under Git
+# Bash, "cygwin" under Cygwin), so this costs no fork per tick unlike uname.
+case "$OSTYPE" in
+    msys* | cygwin*) BIN="$BIN.exe" ;;
 esac
 SENTINEL="$DIR/.dump-stdin"
 DUMP="$DIR/cc-stdin.json"
