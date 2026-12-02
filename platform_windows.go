@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"syscall"
@@ -17,6 +18,7 @@ var (
 	procGetConsoleScreenBufferInfo = kernel32.NewProc("GetConsoleScreenBufferInfo")
 	procAttachConsole              = kernel32.NewProc("AttachConsole")
 	procFreeConsole                = kernel32.NewProc("FreeConsole")
+	procGetConsoleWindow           = kernel32.NewProc("GetConsoleWindow")
 )
 
 // processQueryLimitedInformation is PROCESS_QUERY_LIMITED_INFORMATION, enough
@@ -90,24 +92,41 @@ func ancestors(table map[uint32]winProc, max int) []uint32 {
 	return out
 }
 
-// termWidth returns the terminal column count. If CC spawned us without a
-// console (CREATE_NO_WINDOW), attach to each ancestor's console in turn —
-// CC's own console is the terminal it draws in — read the width, and detach.
+// visibleConsoleWidth is consoleWidth, but only for a console that has a
+// window (a real one, or ConPTY's pseudo window). CC spawns the statusline
+// with CREATE_NO_WINDOW, which hands it a fresh hidden console at the default
+// 120 columns; GetConsoleWindow returns NULL for that one.
+func visibleConsoleWidth() int {
+	if hwnd, _, _ := procGetConsoleWindow.Call(); hwnd == 0 {
+		return 0
+	}
+	return consoleWidth()
+}
+
+// termWidth returns the terminal column count. Our own console is usually
+// the hidden one CC created, as is the intermediate bash.exe's, so detach
+// and attach to each ancestor's console in turn until one has a window —
+// claude.exe's console is the terminal it draws in. AttachConsole fails
+// while still attached, hence the FreeConsole first. COLUMNS (CC exports it
+// to the statusline command) is the last resort.
 func termWidth() int {
-	if w := consoleWidth(); w > 0 {
+	if w := visibleConsoleWidth(); w > 0 {
 		return w
 	}
+	procFreeConsole.Call()
 	for _, pid := range ancestors(processTable(), 6) {
 		if r, _, _ := procAttachConsole.Call(uintptr(pid)); r == 0 {
 			continue
 		}
-		w := consoleWidth()
+		w := visibleConsoleWidth()
 		procFreeConsole.Call()
 		if w > 0 {
 			return w
 		}
 	}
-	return 0
+	var w int
+	fmt.Sscanf(os.Getenv("COLUMNS"), "%d", &w)
+	return w
 }
 
 // ccPID returns the pid of the claude.exe owning this statusline, or 0.
