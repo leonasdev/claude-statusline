@@ -761,3 +761,22 @@ func TestJoinSegments(t *testing.T) {
 		})
 	}
 }
+
+func TestParseColumns(t *testing.T) {
+	tests := []struct {
+		in   string
+		want int
+	}{
+		{"137", 137},
+		{" 80\n", 80},
+		{"", 0},
+		{"0", 0},
+		{"-5", 0},
+		{"137abc", 0},
+	}
+	for _, tt := range tests {
+		if got := parseColumns(tt.in); got != tt.want {
+			t.Errorf("parseColumns(%q) = %d, want %d", tt.in, got, tt.want)
+		}
+	}
+}

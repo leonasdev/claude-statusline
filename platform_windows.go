@@ -3,7 +3,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 	"strings"
 	"syscall"
@@ -103,13 +102,17 @@ func visibleConsoleWidth() int {
 	return consoleWidth()
 }
 
-// termWidth returns the terminal column count. Our own console is usually
-// the hidden one CC created, as is the intermediate bash.exe's, so detach
-// and attach to each ancestor's console in turn until one has a window —
-// claude.exe's console is the terminal it draws in. AttachConsole fails
-// while still attached, hence the FreeConsole first. COLUMNS (CC exports it
-// to the statusline command) is the last resort.
+// termWidth returns the terminal column count. COLUMNS (CC sets it on every
+// spawn) is authoritative. The console walk is only the fallback for manual
+// runs or a CC that doesn't set it: our own console is usually the hidden one
+// CC created, as is the intermediate bash.exe's, so detach and attach to each
+// ancestor's console in turn until one has a window — claude.exe's console is
+// the terminal it draws in. AttachConsole fails while still attached, hence
+// the FreeConsole first.
 func termWidth() int {
+	if w := parseColumns(os.Getenv("COLUMNS")); w > 0 {
+		return w
+	}
 	if w := visibleConsoleWidth(); w > 0 {
 		return w
 	}
@@ -124,9 +127,7 @@ func termWidth() int {
 			return w
 		}
 	}
-	var w int
-	fmt.Sscanf(os.Getenv("COLUMNS"), "%d", &w)
-	return w
+	return 0
 }
 
 // ccPID returns the pid of the claude.exe owning this statusline, or 0.

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -684,6 +685,18 @@ func parsePSPidTTY(out string) (ppid int, ttyPath string) {
 		return ppid, ""
 	}
 	return ppid, "/dev/" + fields[1]
+}
+
+// parseColumns parses the COLUMNS env var CC sets for the statusline command.
+// CC recomputes it on every spawn, so it tracks terminal resizes within a
+// tick (verified on Linux). Returns 0 when unset or not a positive integer,
+// which sends termWidth to its platform-specific fallback.
+func parseColumns(s string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
 }
 
 // alignRight glues right flush to column totalWidth, padding with spaces.
