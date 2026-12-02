@@ -1,12 +1,20 @@
 #!/bin/bash
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SRC="$DIR/statusline.go"
 BIN="$DIR/statusline"
+# Git Bash / MSYS / Cygwin on Windows: the binary needs the .exe suffix for
+# CreateProcess to launch it.
+case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*) BIN="$BIN.exe" ;;
+esac
 SENTINEL="$DIR/.dump-stdin"
 DUMP="$DIR/cc-stdin.json"
-if [ -f "$SRC" ] && [ "$SRC" -nt "$BIN" ]; then
-    cd "$DIR" && go build -o "$BIN" . 2>"$DIR/build.log"
-fi
+# Rebuild when any source (incl. platform_*.go) or go.mod is newer than the binary.
+for f in "$DIR"/*.go "$DIR/go.mod"; do
+    if [ -f "$f" ] && [ "$f" -nt "$BIN" ]; then
+        (cd "$DIR" && go build -o "$BIN" . 2>"$DIR/build.log")
+        break
+    fi
+done
 if [ -e "$SENTINEL" ]; then
     rm -f "$SENTINEL"
     exec tee "$DUMP" | "$BIN"

@@ -1,6 +1,6 @@
 # claude-statusline
 
-A custom status line for [Claude Code](https://github.com/anthropics/claude-code), written in Go. One file, no dependencies, easy to fork and tweak.
+A custom status line for [Claude Code](https://github.com/anthropics/claude-code), written in Go. No dependencies, easy to fork and tweak. Runs on Linux, macOS and Windows.
 
 ![statusline preview](statusline.png)
 
@@ -54,11 +54,21 @@ Point CC at the shell wrapper instead of the binary:
 "command": "/absolute/path/to/claude-statusline/statusline.sh"
 ```
 
-`statusline.sh` rebuilds the binary on its own when `statusline.go` is newer, so subsequent edits don't need a manual `go build`. Failed builds are logged to `build.log` (next to the script) and the previous binary keeps running.
+`statusline.sh` rebuilds the binary on its own when any `.go` file is newer, so subsequent edits don't need a manual `go build`. Failed builds are logged to `build.log` (next to the script) and the previous binary keeps running.
+
+### Windows
+
+Claude Code on Windows runs statusline commands through Git Bash, so `statusline.sh` works as-is and builds `statusline.exe`:
+
+```json
+"command": "C:/path/to/claude-statusline/statusline.sh"
+```
+
+Or use the `go install` binary (`claude-statusline.exe` in `%USERPROFILE%\go\bin`). Known limitations: the `WORK` account badge only detects an override token present in the statusline's own environment, and the ultracode resume check only recognizes the native `claude.exe` install (not npm's `node.exe`).
 
 ## Customizing
 
-The whole renderer is one file. Common tweaks:
+The whole renderer is `statusline.go` (OS-specific bits live in `platform_unix.go` / `platform_windows.go`). Common tweaks:
 
 - **Path threshold** — `pathThreshold` constant in `statusline.go` (default 40 runes).
 - **Effort icons** — `effortIcons` map.
