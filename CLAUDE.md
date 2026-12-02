@@ -82,3 +82,13 @@ Path segment is wrapped with a full `\x1b[0m` reset (not just `\x1b[39m`) so CC'
 
 From the repo dir, `touch .dump-stdin` and the next tick (~1s) writes that tick's stdin to `cc-stdin.json` and removes the sentinel.
 
+
+Every CC session on the machine runs this same script, so the sentinel is consumed by whichever session ticks first — with several sessions open it is usually not the one you're in. That's fine for schema checks (every session sends the same fields). When you need one specific session's state (e.g. a per-session toggle), check `session_id` / `cwd` in the dump and retry until it matches; a session's id is its transcript filename under `~/.claude/projects/<encoded-cwd>/`:
+
+```bash
+ME=<session_id>
+for i in $(seq 60); do
+  touch .dump-stdin; sleep 1.2
+  jq -e --arg me "$ME" '.session_id == $me' cc-stdin.json >/dev/null && break
+done; rm -f .dump-stdin
+```
