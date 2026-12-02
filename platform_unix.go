@@ -127,12 +127,17 @@ func psPidTTY(pid int) (ppid int, ttyPath string) {
 	return parsePSPidTTY(string(out))
 }
 
-// termWidth returns the terminal column count. CC ≥2.1.139 often spawns the
-// statusline subprocess via setsid (no controlling TTY), so /dev/tty fails.
-// Fallback: walk parent process tree until we find one holding a TTY
-// (typically CC itself), then ioctl that. On Linux the walk reads /proc;
-// where there is no procfs (macOS) it shells out to ps(1) per ancestor.
+// termWidth returns the terminal column count. COLUMNS (CC sets it on every
+// spawn) is authoritative; the rest is the fallback for manual runs or a CC
+// that doesn't set it. CC ≥2.1.139 often spawns the statusline subprocess via
+// setsid (no controlling TTY), so /dev/tty fails; then walk the parent
+// process tree until we find one holding a TTY (typically CC itself), and
+// ioctl that. On Linux the walk reads /proc; where there is no procfs (macOS)
+// it shells out to ps(1) per ancestor.
 func termWidth() int {
+	if w := parseColumns(os.Getenv("COLUMNS")); w > 0 {
+		return w
+	}
 	if w := widthFromPath("/dev/tty"); w > 0 {
 		return w
 	}
